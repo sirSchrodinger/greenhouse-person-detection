@@ -1,0 +1,8 @@
+# serving, evaluation, dataset building, tests
+numpy>=1.24
+opencv-python>=4.8
+onnxruntime>=1.16
+# training, batch detection, ONNX export (GPU machine)
+# torch>=2.2
+# transformers>=4.50      # D-FINE support
+# pillow>=10
