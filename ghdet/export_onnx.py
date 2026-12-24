@@ -12,6 +12,21 @@ import argparse
 import os
 
 
+def compare(torch_scores, torch_boxes, onnx_scores, onnx_boxes):
+    """Largest score and box difference over a batch, each PyTorch query against the ONNX query with the nearest box.
+
+    Row by row is too strict: the decoder keeps the top-Q queries sorted by score, and on random input many scores are
+    nearly equal, so a rounding difference swaps two rows and a correct export looks broken.
+    """
+    import numpy as np
+    ds = db = 0.0
+    for ts, tb, os_, ob in zip(torch_scores, torch_boxes, onnx_scores, onnx_boxes):
+        d = np.abs(tb[:, None] - ob[None]).max(-1)
+        j = d.argmin(1)
+        ds, db = max(ds, float(np.abs(ts - os_[j]).max())), max(db, float(d.min(1).max()))
+    return ds, db
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--ckpt", required=True)
@@ -48,12 +63,10 @@ def main(argv=None):
     with torch.no_grad():
         tl, tb = w(xx)
     ol, ob = s.run(None, {"pixel_values": xx.numpy()})
-    dl = float(np.abs(tl.numpy() - ol).max())
-    db = float(np.abs(tb.numpy() - ob).max())
-    ds = float(np.abs(torch.sigmoid(tl).numpy() - 1 / (1 + np.exp(-ol))).max())
-    print("ONNX vs PyTorch: max |logit diff| %.3e, max |box diff| %.3e, max |score diff| %.3e" % (dl, db, ds))
-    if ds >= 1e-3:
-        raise SystemExit("score difference >= 1e-3: inspect before deploying")
+    ds, db = compare(torch.sigmoid(tl).numpy(), tb.numpy(), 1 / (1 + np.exp(-ol)), ob)
+    print("ONNX vs PyTorch, queries matched by box: max |score diff| %.3e, max |box diff| %.3e" % (ds, db))
+    if ds >= 1e-3 or db >= 1e-3:
+        raise SystemExit("score or box difference >= 1e-3: inspect before deploying")
 
 
 if __name__ == "__main__":
