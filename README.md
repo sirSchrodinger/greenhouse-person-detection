@@ -7,9 +7,9 @@ notification when someone walks in. This repo has the detector's training pipeli
 ended up trusting, and the parts of the live service that don't depend on our cameras.
 
 The detector is a D-FINE-M model fine-tuned on our own footage without labelling boxes by hand: a
-bigger model labels the archive, and my yes/no answers on frames correct it. On 2,918 frames I labelled, from
-days that are not in training, the first version of it flagged 94.1 % of the frames with a person in them.
-The stock YOLO11s it replaced flagged 49.8 %, at the same 3.7 % false alarms ([conditions](#results)).
+bigger model labels the archive, and my yes/no answers on frames correct it. On 2,490 frames I labelled, from
+days that are not in training, the first version of it flagged 92.0 % of the frames with a person in them.
+The stock YOLO11s it replaced flagged 53.8 %, at the same 3.7 % false alarms ([conditions](#results)).
 
 ![Three made-up scenes and what the service does with them: a bucket and a flash of light are ignored, a person gives one notification](docs/gate.png)
 
@@ -55,22 +55,26 @@ September.
 All numbers are from my own measurement logs, on our footage. The evaluation sets are small and I
 say below how small.
 
-- **First student vs stock models, 21 Sep 2026.** 2,918 frames I labelled by hand: 1,379 with a person,
-  1,539 empty. They are from 18 July to 12 August; training used 13 to 21 September, same cameras. Every
+- **First student vs stock models, 21 Sep 2026.** 2,490 frames I labelled by hand: 964 with a person,
+  1,526 empty. They are from 18 July to 12 August; training used 13 to 21 September, same cameras. Every
   model's threshold is set so that it flags 3.7 % of the empty frames:
 
   | model | frames with a person that it flagged | AUC |
   |---|---|---|
-  | YOLO11s as downloaded (in production until then) | 49.8 % | 0.8629 |
-  | D-FINE-M as downloaded (the student's starting point) | 79.1 % | 0.9403 |
-  | D-FINE-X as downloaded (the teacher) | 84.6 % | 0.9551 |
-  | first student | 94.1 % | 0.9809 |
+  | YOLO11s as downloaded (in production until then) | 53.8 % | 0.8594 |
+  | D-FINE-M as downloaded (the student's starting point) | 73.8 % | 0.9224 |
+  | D-FINE-X as downloaded (the teacher) | 79.9 % | 0.9404 |
+  | first student | 92.0 % | 0.9751 |
 
   This counts frames, not people: a frame with three people and one box is a hit. None of the stock models had
   seen these cameras, so part of the gap is just that. I also picked the training epoch on these frames, which
-  helps the student a little: epochs 1 to 5 all land between 93.5 and 94.1 %. The frames were queued by
+  helps the student a little: epochs 1 to 5 all land between 91.0 and 92.4 %. The frames were queued by
   alarms, detections and labelling rounds, so they aren't a random sample of a day. This model was live for a
   week, until the second student replaced it on 28 September.
+
+  Corrected on 24 December 2026: this table used to say 2,918 frames, 94.1 % for the student and 49.8 % for
+  YOLO11s. Those were label cards. A frame with several detector boxes had been queued once per box, so some
+  frames counted up to five times. Now every frame counts once.
 - **Off-the-shelf models, 21 Sep 2026.** 600 frames on which the DVR's own person alarm fired. Share
   of frames where the model reported a person: D-FINE-X 61.5 %, D-FINE-M 61.2 %, RT-DETRv2-R18 49.0 %,
   YOLO11s (the model in production then) 33.3 %. These aren't recall numbers, but I checked 24 of the
