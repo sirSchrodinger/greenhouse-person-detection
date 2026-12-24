@@ -17,3 +17,5 @@ venv/
 *.h265
 runs/
 data/
+# the one figure in the README, drawn by examples/quickstart.py
+!docs/gate.png
