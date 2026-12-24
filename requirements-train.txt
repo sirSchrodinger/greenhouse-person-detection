@@ -1,0 +1,6 @@
+# batch detection, training, ONNX export: everything in requirements.txt plus
+-r requirements.txt
+torch>=2.4              # torch.onnx.export(dynamo=...)
+transformers>=4.56      # D-FINE (4.52) and from_pretrained(dtype=...) (4.56)
+pillow>=10
+onnx>=1.16              # torch.onnx.export writes the file through it
