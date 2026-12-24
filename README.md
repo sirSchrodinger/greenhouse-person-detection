@@ -1,14 +1,36 @@
 # greenhouse-person-detection
 
-Person detection for a greenhouse that nobody watches most of the time. A few cheap cameras, a DVR,
-a small PC on site, and a phone notification when someone walks in.
+[![tests](https://github.com/sirSchrodinger/greenhouse-person-detection/actions/workflows/ci.yml/badge.svg)](https://github.com/sirSchrodinger/greenhouse-person-detection/actions/workflows/ci.yml)
 
-This is the second version. The first one (August 2026, YOLO11s plus a DINOv2 verifier) was replaced
-in September by a D-FINE-M model I trained on our own footage, without labelling boxes by hand. This
-repo has the code for that: the training pipeline, the evaluation tools I ended up trusting, and the
-parts of the live service that don't depend on our cameras.
+A greenhouse that nobody watches most of the time, a few cheap cameras, a small PC on site, and a phone
+notification when someone walks in. This repo has the detector's training pipeline, the evaluation tools I
+ended up trusting, and the parts of the live service that don't depend on our cameras.
+
+The detector is a D-FINE-M model fine-tuned on our own footage without labelling boxes by hand: a
+bigger model labels the archive, and my yes/no answers on frames correct it. On 2,918 frames I labelled, from
+days that are not in training, the first version of it flagged 94.1 % of the frames with a person in them.
+The stock YOLO11s it replaced flagged 49.8 %, at the same 3.7 % false alarms ([conditions](#results)).
+
+![Three made-up scenes and what the service does with them: a bucket and a flash of light are ignored, a person gives one notification](docs/gate.png)
+
+## Quick start
+
+No GPU, no model, no footage needed. I ran it on Python 3.12:
+
+```bash
+git clone https://github.com/sirSchrodinger/greenhouse-person-detection.git && cd greenhouse-person-detection
+pip install -r requirements.txt
+python -m examples.quickstart
+```
+
+It takes a couple of seconds. It draws the scene in the picture above, runs it through the real service loop and
+alarm rule, and saves the chart. The detector's scores are made up, because the trained weights aren't public.
+Then it compares two made-up models the way I compare real ones, at equal false-positive rate.
 
 ## How it works
+
+This is the second version. The first one (August 2026, YOLO11s plus a DINOv2 verifier) was replaced in
+September.
 
 1. **Teacher.** A large COCO model (D-FINE-X) runs once over the whole frame archive
    (`ghdet.detect_batch --coco`). 125,900 frames took 36 minutes on one GPU.
@@ -33,6 +55,22 @@ parts of the live service that don't depend on our cameras.
 All numbers are from my own measurement logs, on our footage. The evaluation sets are small and I
 say below how small.
 
+- **First student vs stock models, 21 Sep 2026.** 2,918 frames I labelled by hand: 1,379 with a person,
+  1,539 empty. They are from 18 July to 12 August; training used 13 to 21 September, same cameras. Every
+  model's threshold is set so that it flags 3.7 % of the empty frames:
+
+  | model | frames with a person that it flagged | AUC |
+  |---|---|---|
+  | YOLO11s as downloaded (in production until then) | 49.8 % | 0.8629 |
+  | D-FINE-M as downloaded (the student's starting point) | 79.1 % | 0.9403 |
+  | D-FINE-X as downloaded (the teacher) | 84.6 % | 0.9551 |
+  | first student | 94.1 % | 0.9809 |
+
+  This counts frames, not people: a frame with three people and one box is a hit. None of the stock models had
+  seen these cameras, so part of the gap is just that. I also picked the training epoch on these frames, which
+  helps the student a little: epochs 1 to 5 all land between 93.5 and 94.1 %. The frames were queued by
+  alarms, detections and labelling rounds, so they aren't a random sample of a day. This model was live for a
+  week, until the second student replaced it on 28 September.
 - **Off-the-shelf models, 21 Sep 2026.** 600 frames on which the DVR's own person alarm fired. Share
   of frames where the model reported a person: D-FINE-X 61.5 %, D-FINE-M 61.2 %, RT-DETRv2-R18 49.0 %,
   YOLO11s (the model in production then) 33.3 %. These aren't recall numbers, but I checked 24 of the
@@ -94,9 +132,9 @@ You need frames, and a JSON-lines manifest with one line per frame:
 threshold if you pass their trigger value with `--alarm-trigger`.
 
 ```bash
-pip install -r requirements.txt            # plus torch, transformers, pillow for steps 1-4
+pip install -r requirements-train.txt      # adds torch, transformers, pillow, onnx for steps 1-4
 
-# 1. teacher over everything (GPU)
+# 1. teacher over everything (GPU; with --device cpu it takes seconds per frame, fine for a small test)
 python -m ghdet.detect_batch --coco --manifest frames.jsonl --root /data/frames --out teacher.jsonl
 
 # 2. split, pseudo-labels, hard negatives (CPU, a few minutes)
@@ -118,7 +156,7 @@ python -m ghdet.serve.service --onnx student_s0.onnx --frames /data/replay --eve
 ```
 
 Labels (`--labels`, optional) are one line per frame: `{"path": ..., "label": "yes" | "many" | "no",
-"cls": 0 (person) or 1 (vehicle), "box": [x1, y1, x2, y2] (optional)}`. Every command prints how many
+"cls": 0 (person) or 1 (vehicle), "box": [x1, y1, x2, y2] (optional)}`. `ghdet.dataset` prints how many
 of your labels actually made it into training. Check that number; once a whole batch of 1000 labels
 was silently being dropped.
 
@@ -131,9 +169,9 @@ python -m unittest discover -s tests -t .
 ## Limits
 
 - Tuned for fixed, low cameras on one site. The clutter mining assumes the cameras don't move.
-- Night (infrared) positives were close to zero in my test set, so I can't say how well it finds
-  people at night.
-- The evaluation set is small and comes from few days. See the 3-group remark above.
+- Night (infrared) positives were close to zero in the 518-frame set that chose the second student, so I
+  can't say how well that one finds people at night.
+- That set is also small and comes from few days. See the 3-group remark above.
 - `ghdet.serve` is a skeleton. The live versions talk to a specific DVR, a phone relay and an app;
   those adapters are not here. The failover controller here is the decision logic of the one I run,
   rewritten without our machines; it has unit tests, but this exact file has not run in production.
@@ -158,7 +196,8 @@ I built this together with AI coding agents (Claude, by Anthropic), and I'm glad
 - Some early numbers were wrong and only got caught by a later check. The worst one said the old model had 82 % false positives; it was the model grading itself
   against its own threshold. The measurement habits above came out of mistakes like that.
 - This repository was cut out of the working code and cleaned up by an agent in December 2026; I
-  reviewed it before publishing.
+  reviewed it before publishing. The working repo is private because it holds camera data, so the history here
+  starts in December 2026.
 
 ## Not included, on purpose
 
