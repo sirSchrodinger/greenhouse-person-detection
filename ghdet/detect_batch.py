@@ -18,7 +18,8 @@ Frames that cannot be read get {"error": 1}. A run that stops can be restarted: 
 --out are skipped.
 
 Pre-processing is a plain resize of the whole frame to the model's input size (no letterbox),
-bilinear, values 0..1: the same as in training. Needs a CUDA GPU.
+bilinear, values 0..1: the same as in training. Runs on a CUDA GPU in float16; `--device cpu` runs in float32,
+which is slow but fine for trying it on a handful of pictures.
 """
 import argparse
 import json
@@ -50,6 +51,7 @@ def main(argv=None):
     ap.add_argument("--max-person", type=int, default=12)
     ap.add_argument("--max-vehicle", type=int, default=8)
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
     a = ap.parse_args(argv)
 
     import torch
@@ -81,12 +83,13 @@ def main(argv=None):
     if not todo:
         return
 
+    dtype = torch.float16 if a.device == "cuda" else torch.float32
     try:
         proc = AutoImageProcessor.from_pretrained(a.model)
         SH, SW = int(proc.size["height"]), int(proc.size["width"])
     except Exception:
         SH, SW = 640, 640
-    model = AutoModelForObjectDetection.from_pretrained(a.model, dtype=torch.float16).to("cuda").eval()
+    model = AutoModelForObjectDetection.from_pretrained(a.model, dtype=dtype).to(a.device).eval()
     if a.coco:
         id2l = model.config.id2label
         pid = [i for i, l in id2l.items() if str(l).lower() == "person"]
@@ -96,7 +99,7 @@ def main(argv=None):
         pid, vid = pid[0], sorted(vmap)
     else:
         pid, vid, vmap = 0, [1], None
-    vid_t = torch.tensor(vid, device="cuda")
+    vid_t = torch.tensor(vid, device=a.device)
     log("model %s input %dx%d person=%s vehicle=%s" % (a.model, SH, SW, pid, vid))
 
     class Frames(Dataset):
@@ -114,12 +117,12 @@ def main(argv=None):
             except Exception:
                 return i, torch.zeros(3, SH, SW, dtype=torch.uint8), 0, 0, 1
 
-    dl = DataLoader(Frames(), batch_size=a.bs, num_workers=a.workers, shuffle=False, pin_memory=True,
+    dl = DataLoader(Frames(), batch_size=a.bs, num_workers=a.workers, shuffle=False, pin_memory=a.device == "cuda",
                     prefetch_factor=4 if a.workers else None)
     fo = open(a.out, "a", buffering=1 << 20)
     n, t0, last = 0, time.time(), time.time()
     for idx, x, hh, ww, err in dl:
-        x = x.to("cuda", non_blocking=True).half().div_(255.0)
+        x = x.to(a.device, non_blocking=True).to(dtype).div_(255.0)
         while True:
             try:
                 with torch.no_grad():
